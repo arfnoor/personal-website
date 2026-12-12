@@ -1,4 +1,4 @@
-// Scripted, self-playing illustration of an AI issue-to-PR workflow.
+// Scripted illustration of an AI issue-to-PR workflow. Each stage animates once, then waits for Next.
 // It does not run or contact anything: every name, number and log line below is invented.
 
 const NS = "demo-ai-issue-to-pr";
@@ -150,8 +150,6 @@ const DEFAULT_PAUSE = { cmd: 300, log: 190, check: 200, comment: 340, chips: 200
 const TYPE_STEP_MS = 20;   // typing tick
 const TYPE_CHARS = 3;      // characters revealed per tick
 const FADE_MS = 200;
-const HOLD_MS = 900;       // pause after a stage finishes before the next begins
-const LAST_HOLD_MS = 2600; // pause on the final stage before looping
 
 const CSS = `
 .${NS}{--bg:#fcfcfa;--fg:#1b1b1a;--mute:#6a6a64;--line:#d8d8d2;--ok:#4c7a58;--bad:#a2483f;
@@ -205,6 +203,7 @@ const CSS = `
 .${NS} .btn:hover{border-color:var(--mute)}
 .${NS} .btn[aria-disabled="true"]{color:var(--mute);background:transparent;cursor:default}
 .${NS} .btn[aria-disabled="true"]:hover{border-color:var(--line)}
+.${NS} .btn.ready:not([aria-disabled="true"]){border-color:var(--fg)}
 .${NS} .note{margin-left:auto;font-size:12px;color:var(--mute);white-space:nowrap}
 
 .${NS}.calm .panel,.${NS}.calm .spin{transition:none;animation:none}
@@ -212,11 +211,11 @@ const CSS = `
 `;
 
 const MARKS = {
-  pass: `<svg viewBox="0 0 12 12" fill="none" stroke="#4c7a58" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5 5 9l4.5-5.5"/></svg>`,
-  fail: `<svg viewBox="0 0 12 12" fill="none" stroke="#a2483f" stroke-width="1.6" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg>`,
-  note: `<svg viewBox="0 0 12 12" fill="none" stroke="#6a6a64" stroke-width="1.4"><circle cx="6" cy="6" r="3.2"/></svg>`,
-  wait: `<svg class="spin" viewBox="0 0 12 12" fill="none" stroke="#6a6a64" stroke-width="1.4" stroke-linecap="round"><path d="M6 1.5a4.5 4.5 0 1 1-4.5 4.5" /></svg>`,
-  step: `<svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5 5 9l4.5-5.5"/></svg>`,
+  pass: `<svg role="img" aria-label="passed" viewBox="0 0 12 12" fill="none" stroke="#4c7a58" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5 5 9l4.5-5.5"/></svg>`,
+  fail: `<svg role="img" aria-label="failed" viewBox="0 0 12 12" fill="none" stroke="#a2483f" stroke-width="1.6" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg>`,
+  note: `<svg role="img" aria-label="note" viewBox="0 0 12 12" fill="none" stroke="#6a6a64" stroke-width="1.4"><circle cx="6" cy="6" r="3.2"/></svg>`,
+  wait: `<svg class="spin" role="img" aria-label="running" viewBox="0 0 12 12" fill="none" stroke="#6a6a64" stroke-width="1.4" stroke-linecap="round"><path d="M6 1.5a4.5 4.5 0 1 1-4.5 4.5" /></svg>`,
+  step: `<svg aria-hidden="true" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5 5 9l4.5-5.5"/></svg>`,
 };
 
 /* ============================== ROWS ============================== */
@@ -328,11 +327,10 @@ export function mount(root) {
     return b;
   };
   const prevBtn = mkBtn("Prev", "Previous stage");
-  const playBtn = mkBtn("Pause", "Pause autoplay");
   const nextBtn = mkBtn("Next", "Next stage");
   const replayBtn = mkBtn("Replay", "Replay from the first stage");
   const note = h("span", "note");
-  foot.append(prevBtn, playBtn, nextBtn, replayBtn, note);
+  foot.append(prevBtn, nextBtn, replayBtn, note);
 
   const live = h("div", "sr");
   live.setAttribute("aria-live", "polite");
@@ -342,7 +340,6 @@ export function mount(root) {
 
   /* --- state --- */
   let idx = 0;
-  let playing = !reduced;
   let stageDone = false;
   let visible = typeof IntersectionObserver === "undefined";
   let run = 0; // bumps whenever a stage (re)starts, so stale callbacks can be ignored
@@ -359,11 +356,8 @@ export function mount(root) {
       else n.btn.removeAttribute("aria-current");
     });
     links.forEach((l, i) => { l.className = "link" + (i < idx ? " done" : ""); });
-    playBtn.textContent = playing ? "Pause" : "Play";
-    playBtn.setAttribute("aria-label", playing ? "Pause autoplay" : "Play autoplay");
-    setDisabled(playBtn, reduced);
     setDisabled(prevBtn, idx === 0);
-    setDisabled(nextBtn, idx === STAGES.length - 1);
+    setDisabled(nextBtn, idx === STAGES.length - 1 && stageDone);
     note.textContent = `Sample data · ${idx + 1} of ${STAGES.length}`;
   }
 
@@ -381,14 +375,12 @@ export function mount(root) {
     for (const row of STAGES[idx].rows) vis.append(buildRow(row).el);
   }
 
+  // Each stage plays once, then waits: the visitor moves on with Next.
   function finishStage() {
     stageDone = true;
-    if (playing && visible) later(advance, idx === STAGES.length - 1 ? LAST_HOLD_MS : HOLD_MS);
-  }
-
-  function advance() {
-    if (idx === STAGES.length - 1) goTo(0, true);
-    else goTo(idx + 1, true);
+    paintChrome();
+    // Cue the visitor toward the button that moves things along.
+    (idx === STAGES.length - 1 ? replayBtn : nextBtn).classList.add("ready");
   }
 
   function playRow(row, done) {
@@ -434,6 +426,8 @@ export function mount(root) {
   }
 
   function goTo(i, animate, opts = {}) {
+    nextBtn.classList.remove("ready");
+    replayBtn.classList.remove("ready");
     clearTimers();
     run++;
     idx = Math.max(0, Math.min(STAGES.length - 1, i));
@@ -452,40 +446,33 @@ export function mount(root) {
   }
 
   /* --- controls --- */
-  function setPlaying(on) {
-    if (reduced) return;
-    playing = on;
-    paintChrome();
-    if (!on) {
-      // Stop where we are and show the stage fully rendered.
-      clearTimers();
-      run++;
-      panel.classList.remove("out");
-      fillHeader();
-      showAllRows();
-      stageDone = true;
-    } else if (visible) {
-      if (stageDone) later(advance, 500);
-      else startStage(false);
-    }
-  }
-
   const on = (el, fn) => el.addEventListener("click", (e) => {
     if (el.getAttribute("aria-disabled") === "true") return;
     fn(e);
   }, { signal: ac.signal });
 
-  on(playBtn, () => setPlaying(!playing));
   on(prevBtn, () => goTo(idx - 1, true));
-  on(nextBtn, () => goTo(idx + 1, true));
-  on(replayBtn, () => {
-    if (!reduced) playing = true;
-    goTo(0, true);
+  // First click while a stage is still animating completes it; the next click moves on.
+  on(nextBtn, () => {
+    if (stageDone) { goTo(idx + 1, true); return; }
+    clearTimers();
+    run++;
+    panel.classList.remove("out");
+    fillHeader();
+    showAllRows();
+    finishStage();
   });
-  nodes.forEach((n, i) => on(n.btn, () => {
-    playing = false;
-    goTo(i, true);
-  }));
+  on(replayBtn, () => goTo(0, true));
+  nodes.forEach((n, i) => on(n.btn, () => goTo(i, true)));
+
+  // Left/Right arrow keys work while focus is anywhere inside the demo.
+  wrap.addEventListener("keydown", (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const btn = e.key === "ArrowRight" ? nextBtn : e.key === "ArrowLeft" ? prevBtn : null;
+    if (!btn) return;
+    e.preventDefault();
+    btn.click();
+  }, { signal: ac.signal });
 
   /* --- pause while off-screen --- */
   let io = null;
@@ -497,9 +484,10 @@ export function mount(root) {
       if (!visible) {
         clearTimers();
         run++;
-      } else if (playing) {
-        if (stageDone) later(advance, 500);
-        else { panel.classList.remove("out"); startStage(false); }
+      } else if (!stageDone) {
+        // scrolled away mid-animation: play the stage again from its start
+        panel.classList.remove("out");
+        startStage(false);
       }
     }, { threshold: 0.25 });
     io.observe(wrap);

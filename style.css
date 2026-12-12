@@ -458,3 +458,18 @@ p {
   transform: scale(var(--scale, 0.7));
   overflow: hidden;
 }
+
+/* Larger media for the video and workflow-demo projects (desktop/tablet only) */
+@media (min-width: 801px) {
+  .section-inner.wide {
+    max-width: 70rem;
+  }
+
+  .project-grid.wide {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  }
+
+  .project-grid.wide.flip {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+}

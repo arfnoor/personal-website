@@ -30,7 +30,7 @@ async function loadDemo(screen) {
     const demo = await import(`./demos/${name}/demo.js`);
     const host = document.createElement("div");
     host.style.cssText = "position:absolute;inset:0;overflow:hidden";
-    screen.querySelector(".phone-viewport").append(host);
+    screen.querySelector(".phone-viewport, .demo-viewport").append(host);
     demo.mount(host);
     if (placeholder) placeholder.remove();
   } catch (error) {
